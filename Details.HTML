@@ -1,0 +1,419 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Role & Employee Management Dashboard</title>
+
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+    <script src="https://cdn.jsdelivr.net/npm/@mui/material@5.11.16/umd/material-ui.development.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@emotion/react@11.11.0/dist/emotion-react.umd.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@emotion/styled@11.11.0/dist/emotion-styled.umd.min.js"></script>
+
+    <script src="https://cdn.jsdelivr.net/npm/axios/dist/axios.min.js"></script>
+
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,400,500,700&display=swap" />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/icon?family=Material+Icons" />
+
+    <style>
+      body {
+        background-color: #f4f6f8;
+        margin: 0;
+        font-family: 'Roboto', sans-serif;
+      }
+      .container { padding: 20px; max-width: 1200px; margin: 0 auto; }
+      .header-card { margin-bottom: 20px; padding: 20px; background: #fff; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); }
+      .data-card { background: #fff; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); overflow: hidden; }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+      const {
+        useState, useEffect
+      } = React;
+
+      const {
+        Button, TextField, Table, TableBody, TableCell, TableContainer, TableHead, TableRow,
+        Paper, Typography, Box, Chip, Dialog, DialogTitle, DialogContent, DialogActions,
+        Select, MenuItem, InputLabel, FormControl, Grid, IconButton, Snackbar, Alert,
+        TablePagination, CircularProgress
+      } = MaterialUI;
+
+      const BASE_URL = "http://localhost:8080/api/v1";
+
+      function App() {
+        // --- State ---
+        const [employees, setEmployees] = useState([]);
+        const [roles, setRoles] = useState([]);
+        const [departments, setDepartments] = useState([]);
+        
+        // Pagination State
+        const [page, setPage] = useState(0);           
+        const [rowsPerPage, setRowsPerPage] = useState(10); 
+        const [totalCount, setTotalCount] = useState(0);    
+
+        // Modal States
+        const [openEmpModal, setOpenEmpModal] = useState(false);
+        const [openRoleModal, setOpenRoleModal] = useState(false);
+        const [openDeptModal, setOpenDeptModal] = useState(false);
+
+        // Loading States
+        const [locLoading, setLocLoading] = useState(false); 
+
+        // Form States
+        const [searchTerm, setSearchTerm] = useState("");
+        const [newRoleName, setNewRoleName] = useState("");
+        const [newDeptName, setNewDeptName] = useState("");
+        
+        const [empForm, setEmpForm] = useState({
+          name: "", 
+          age: "", 
+          mobileNumber: "", 
+          address: "", 
+          city: "",
+          roleId: "", 
+          departmentId: ""
+        });
+
+        // Feedback
+        const [toast, setToast] = useState({ open: false, msg: "", type: "success" });
+
+        // --- API Calls ---
+
+        const fetchDropdowns = async () => {
+          try {
+            const [roleRes, deptRes] = await Promise.all([
+              axios.get(`${BASE_URL}/roles/get/all`),
+              axios.get(`${BASE_URL}/department/get/all`)
+            ]);
+            setRoles(roleRes.data.data || []);
+            setDepartments(deptRes.data.data || []);
+          } catch (err) {
+            console.error(err);
+          }
+        };
+
+        const fetchEmployees = async () => {
+          try {
+            const filterObj = {
+              pageNo: page+1,
+              pageSize: rowsPerPage,
+              search: searchTerm || null
+            };
+            
+            const encodedFilter = encodeURIComponent(JSON.stringify(filterObj));
+            const res = await axios.get(`${BASE_URL}/details/get/all?filter=${encodedFilter}`);
+            
+            setEmployees(res.data.data.content || []);
+            setTotalCount(res.data.data.totalElements || 0);
+
+          } catch (err) {
+            console.error("Fetch Error:", err);
+            showToast("Failed to fetch employees", "error");
+          }
+        };
+
+        // --- FETCH LOCATION LOGIC ---
+        const handleFetchLocation = () => {
+          if (!navigator.geolocation) {
+            showToast("Geolocation not supported.", "error");
+            return;
+          }
+
+          setLocLoading(true);
+
+          navigator.geolocation.getCurrentPosition(
+            async (position) => {
+              const { latitude, longitude } = position.coords;
+              const payload = { latitude, longitude };
+
+              try {
+                // Call your Spring Boot API
+                const res = await axios.post(`${BASE_URL}/location/get/address`, payload);
+                
+                if(res.data.success) {
+                   setEmpForm(prev => ({
+                     ...prev,
+                     address: res.data.data // Update the address field
+                   }));
+                   showToast("Address fetched successfully!");
+                }
+              } catch (err) {
+                console.error("Location API Error", err);
+                showToast("Failed to fetch address from server", "error");
+              } finally {
+                setLocLoading(false);
+              }
+            },
+            (error) => {
+              console.error("Geo Error", error);
+              setLocLoading(false);
+              showToast("Location permission denied.", "error");
+            }
+          );
+        };
+
+        // --- Effects ---
+        useEffect(() => { fetchDropdowns(); }, []);
+        useEffect(() => { fetchEmployees(); }, [page, rowsPerPage]);
+        useEffect(() => {
+          const delayDebounceFn = setTimeout(() => {
+            if (page !== 0) setPage(0);
+            else fetchEmployees();
+          }, 500);
+          return () => clearTimeout(delayDebounceFn);
+        }, [searchTerm]);
+
+        // --- Handlers ---
+        const handleChangePage = (event, newPage) => setPage(newPage);
+        const handleChangeRowsPerPage = (event) => {
+          setRowsPerPage(parseInt(event.target.value, 10));
+          setPage(0);
+        };
+
+        const handleAddRole = async () => {
+          if(!newRoleName) return;
+          try {
+            await axios.post(`${BASE_URL}/roles/add/${newRoleName}`);
+            showToast("Role Added!");
+            setNewRoleName("");
+            setOpenRoleModal(false);
+            fetchDropdowns();
+          } catch(err) { showToast("Failed to add Role", "error"); }
+        };
+
+        const handleAddDept = async () => {
+          if(!newDeptName) return;
+          try {
+            await axios.post(`${BASE_URL}/department/add/${newDeptName}`);
+            showToast("Department Added!");
+            setNewDeptName("");
+            setOpenDeptModal(false);
+            fetchDropdowns();
+          } catch(err) { showToast("Failed to add Department", "error"); }
+        };
+
+        const handleAddEmployee = async () => {
+          try {
+            await axios.post(`${BASE_URL}/details/add`, empForm);
+            showToast("Employee Added Successfully!");
+            setOpenEmpModal(false);
+            setEmpForm({ name: "", age: "", mobileNumber: "", address: "", city: "", roleId: "", departmentId: "" });
+            fetchEmployees();
+          } catch (err) {
+            showToast("Failed to add Employee", "error");
+          }
+        };
+
+        const showToast = (msg, type="success") => setToast({ open: true, msg, type });
+
+        // --- Render ---
+        return (
+          <div className="container">
+            {/* Header */}
+            <Box className="header-card" display="flex" justifyContent="space-between" alignItems="center" flexWrap="wrap">
+              <Box>
+                <Typography variant="h4" color="primary" style={{fontWeight: 'bold'}}>
+                  ERP Management System
+                </Typography>
+                <Typography variant="subtitle1" color="textSecondary">
+                  Manage Roles, Departments, and Employees
+                </Typography>
+              </Box>
+              <Box display="flex" gap={2} mt={2}>
+                <Button variant="outlined" startIcon={<span className="material-icons">work</span>} onClick={() => setOpenRoleModal(true)}>
+                  Add Role
+                </Button>
+                <Button variant="outlined" startIcon={<span className="material-icons">apartment</span>} onClick={() => setOpenDeptModal(true)}>
+                  Add Dept
+                </Button>
+                <Button variant="contained" startIcon={<span className="material-icons">person_add</span>} onClick={() => setOpenEmpModal(true)}>
+                  New Employee
+                </Button>
+              </Box>
+            </Box>
+
+            {/* Table Section */}
+            <Paper className="data-card">
+              <Box p={3} borderBottom="1px solid #eee">
+                <Grid container spacing={2} alignItems="center">
+                  <Grid item xs={12} md={6}>
+                    <TextField 
+                      fullWidth 
+                      variant="outlined" 
+                      placeholder="Search by Name, Role, Dept..." 
+                      value={searchTerm}
+                      onChange={(e) => setSearchTerm(e.target.value)}
+                      InputProps={{
+                        startAdornment: <span className="material-icons" style={{marginRight: 8, color: '#aaa'}}>search</span>
+                      }}
+                    />
+                  </Grid>
+                </Grid>
+              </Box>
+
+              <TableContainer>
+                <Table>
+                  <TableHead style={{backgroundColor: '#f9fafb'}}>
+                    <TableRow>
+                      <TableCell><strong>Name</strong></TableCell>
+                      <TableCell><strong>Role</strong></TableCell>
+                      <TableCell><strong>Department</strong></TableCell>
+                      <TableCell><strong>Contact</strong></TableCell>
+                      <TableCell><strong>City</strong></TableCell>
+                    </TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {employees.length === 0 ? (
+                      <TableRow>
+                        <TableCell colSpan={6} align="center" style={{padding: 40}}>
+                          <Typography color="textSecondary">No employees found.</Typography>
+                        </TableCell>
+                      </TableRow>
+                    ) : employees.map((emp) => (
+                      <TableRow key={emp.id} hover>
+                        <TableCell>
+                          <Box display="flex" alignItems="center" gap={1}>
+                            <div style={{width: 32, height: 32, borderRadius: '50%', background: '#1976d2', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 'bold'}}>
+                              {emp.name ? emp.name.charAt(0).toUpperCase() : '?'}
+                            </div>
+                            <Box>
+                              <Typography variant="body1" style={{fontWeight: 500}}>{emp.name}</Typography>
+                              <Typography variant="caption" color="textSecondary">Age: {emp.age}</Typography>
+                            </Box>
+                          </Box>
+                        </TableCell>
+                        <TableCell>
+                          {emp.roleName ? <Chip label={emp.roleName} color="primary" size="small" variant="outlined"/> : <Chip label="N/A" size="small"/>}
+                        </TableCell>
+                        <TableCell>
+                          {emp.departmentName ? <Chip label={emp.departmentName} color="secondary" size="small" variant="outlined"/> : <Chip label="N/A" size="small"/>}
+                        </TableCell>
+                        <TableCell>{emp.mobileNumber}</TableCell>
+                        <TableCell>{emp.city}</TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </TableContainer>
+
+              <TablePagination
+                component="div"
+                count={totalCount}
+                page={page}
+                onPageChange={handleChangePage}
+                rowsPerPage={rowsPerPage}
+                onRowsPerPageChange={handleChangeRowsPerPage}
+                rowsPerPageOptions={[5, 10, 25, 50]}
+              />
+            </Paper>
+
+            {/* --- ADD EMPLOYEE MODAL --- */}
+            <Dialog open={openEmpModal} onClose={() => setOpenEmpModal(false)} maxWidth="sm" fullWidth>
+              <DialogTitle>Add New Employee</DialogTitle>
+              <DialogContent>
+                <Box display="flex" flexDirection="column" gap={2} mt={1}>
+                  <TextField label="Full Name" fullWidth value={empForm.name} onChange={(e) => setEmpForm({...empForm, name: e.target.value})} />
+                  
+                  <Grid container spacing={2}>
+                    <Grid item xs={6}>
+                      <TextField label="Age" type="number" fullWidth value={empForm.age} onChange={(e) => setEmpForm({...empForm, age: e.target.value})} />
+                    </Grid>
+                    <Grid item xs={6}>
+                      <TextField label="Mobile Number" fullWidth value={empForm.mobileNumber} onChange={(e) => setEmpForm({...empForm, mobileNumber: e.target.value})} />
+                    </Grid>
+                  </Grid>
+
+                  {/* --- ADDRESS SECTION WITH VISIBLE BUTTON --- */}
+                  <Grid container spacing={1} alignItems="stretch">
+                    <Grid item xs={9}>
+                        <TextField 
+                          label="Address" 
+                          fullWidth 
+                          multiline
+                          rows={2}
+                          value={empForm.address} 
+                          onChange={(e) => setEmpForm({...empForm, address: e.target.value})}
+                          placeholder="Type manually or use the button ->"
+                        />
+                    </Grid>
+                    <Grid item xs={3} style={{display: 'flex'}}>
+                        <Button 
+                          variant="contained" 
+                          color="info" 
+                          fullWidth
+                          onClick={handleFetchLocation}
+                          disabled={locLoading}
+                          style={{fontSize: '0.7rem'}}
+                        >
+                          {locLoading ? <CircularProgress size={20} color="inherit" /> : "Get Location"}
+                        </Button>
+                    </Grid>
+                  </Grid>
+                  {/* ------------------------------------------- */}
+
+                  <TextField label="City" fullWidth value={empForm.city} onChange={(e) => setEmpForm({...empForm, city: e.target.value})} />
+
+                  <FormControl fullWidth>
+                    <InputLabel>Role</InputLabel>
+                    <Select value={empForm.roleId} label="Role" onChange={(e) => setEmpForm({...empForm, roleId: e.target.value})}>
+                      {roles.map(r => <MenuItem key={r.id} value={r.id}>{r.name}</MenuItem>)}
+                    </Select>
+                  </FormControl>
+                  <FormControl fullWidth>
+                    <InputLabel>Department</InputLabel>
+                    <Select value={empForm.departmentId} label="Department" onChange={(e) => setEmpForm({...empForm, departmentId: e.target.value})}>
+                      {departments.map(d => <MenuItem key={d.id} value={d.id}>{d.name}</MenuItem>)}
+                    </Select>
+                  </FormControl>
+                </Box>
+              </DialogContent>
+              <DialogActions>
+                <Button onClick={() => setOpenEmpModal(false)}>Cancel</Button>
+                <Button variant="contained" onClick={handleAddEmployee}>Submit</Button>
+              </DialogActions>
+            </Dialog>
+
+            {/* --- ADD ROLE MODAL --- */}
+            <Dialog open={openRoleModal} onClose={() => setOpenRoleModal(false)}>
+              <DialogTitle>Add New Role</DialogTitle>
+              <DialogContent>
+                <TextField autoFocus margin="dense" label="Role Name" fullWidth value={newRoleName} onChange={(e) => setNewRoleName(e.target.value)} />
+              </DialogContent>
+              <DialogActions>
+                <Button onClick={() => setOpenRoleModal(false)}>Cancel</Button>
+                <Button variant="contained" onClick={handleAddRole}>Add Role</Button>
+              </DialogActions>
+            </Dialog>
+
+            {/* --- ADD DEPT MODAL --- */}
+             <Dialog open={openDeptModal} onClose={() => setOpenDeptModal(false)}>
+              <DialogTitle>Add New Department</DialogTitle>
+              <DialogContent>
+                <TextField autoFocus margin="dense" label="Department Name" fullWidth value={newDeptName} onChange={(e) => setNewDeptName(e.target.value)} />
+              </DialogContent>
+              <DialogActions>
+                <Button onClick={() => setOpenDeptModal(false)}>Cancel</Button>
+                <Button variant="contained" onClick={handleAddDept}>Add Dept</Button>
+              </DialogActions>
+            </Dialog>
+
+            <Snackbar open={toast.open} autoHideDuration={4000} onClose={() => setToast({...toast, open: false})}>
+              <Alert severity={toast.type} variant="filled">{toast.msg}</Alert>
+            </Snackbar>
+
+          </div>
+        );
+      }
+
+      const root = ReactDOM.createRoot(document.getElementById('root'));
+      root.render(<App />);
+    </script>
+  </body>
+</html>
